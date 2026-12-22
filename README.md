@@ -91,8 +91,14 @@ An optional second argument selects a compatible self-hosted relay:
 gakoy-collab ./my-project wss://collab.example.org
 ```
 
-The URL token grants access to the folder for the active session; treat it as a
-secret. The hosted relay is not end-to-end encrypted.
+Sessions are end-to-end encrypted (AES-256-GCM). The key is in the fragment of the
+session URL (`#key=…`), which browsers do not send to servers, so the relay forwards
+frames it cannot read and stores nothing. It still sees the session token, and the
+time, size and IP addresses of the traffic. It also serves the editor page, so you
+trust it to serve the published code; run your own relay to remove that trust.
+
+The URL grants access to the folder for the active session; treat it as a secret.
+A relay too old for encryption is refused. `--no-e2ee` shares without encryption.
 
 ## Development
 

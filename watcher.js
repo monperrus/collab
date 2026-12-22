@@ -8,6 +8,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSy
 import { basename, dirname, join, relative, resolve } from 'path'
 import { openAppWindow } from './app-window.js'
 import { mergeExternalEdits, setText } from './merge.js'
+import { SecureSession, newKey } from './secure.js'
 
 const argv = process.argv.slice(2)
 
@@ -24,15 +25,18 @@ Arguments:
                (default: wss://collab.gakoy.com)
 
 Options:
-  --no-window  Only print the editor URL, do not open a desktop window`)
+  --no-window  Only print the editor URL, do not open a desktop window
+  --no-e2ee    Do not encrypt: the relay can read the shared files. Only for
+               a relay too old to support end-to-end encryption`)
   process.exit(0)
 }
 
 const OPEN_WINDOW = !argv.includes('--no-window')
-const args = argv.filter(arg => arg !== '--no-window')
+const E2EE = !argv.includes('--no-e2ee')
+const args = argv.filter(arg => arg !== '--no-window' && arg !== '--no-e2ee')
 
 if (args.length > 2) {
-  console.error('Usage: gakoy-collab [folder|file] [relay-url] [--no-window]')
+  console.error('Usage: gakoy-collab [folder|file] [relay-url] [--no-window] [--no-e2ee]')
   process.exit(1)
 }
 
@@ -44,11 +48,16 @@ const RELAY_WS = (args[1] || 'wss://collab.gakoy.com').replace(/\/$/, '')
 const RELAY_HTTP = RELAY_WS.replace(/^wss:\/\//, 'https://').replace(/^ws:\/\//, 'http://')
 const TOKEN = randomBytes(16).toString('hex')
 
+// The key and the file name go in the fragment, which never reaches the relay.
+const KEY = E2EE ? newKey() : null
+const FILE_PARAM = FILE ? `&file=${encodeURIComponent(FILE)}` : ''
+
 const EDITOR_URL = `${RELAY_HTTP}/?token=${TOKEN}` +
-  (FILE ? `&file=${encodeURIComponent(FILE)}` : '')
+  (E2EE ? `#key=${KEY}` : '') + FILE_PARAM
 
 console.log(`Watching : ${FOLDER}`)
 console.log(`Editor   : ${EDITOR_URL}`)
+if (!E2EE) console.log('Warning  : not end-to-end encrypted, the relay can read the shared files')
 
 // The URL stays printed so it can be shared with collaborators; the window is
 // for the local user, who wants an application, not a tab.
@@ -127,6 +136,16 @@ function ingestFromDisk(docName, conn) {
   return true
 }
 
+// chokidar merges changes that follow each other within a few milliseconds and
+// reports the first one only, so an edit landing right after one of our writes
+// would go unnoticed until the next one. Look again once things are quiet.
+function ingestAgainLater(docName, conn) {
+  clearTimeout(conn.recheck)
+  conn.recheck = setTimeout(() => {
+    if (existsSync(conn.filePath)) ingestFromDisk(docName, conn)
+  }, 300)
+}
+
 function ensureConnected(docName) {
   if (!docName || openConnections.has(docName)) return
 
@@ -165,6 +184,7 @@ function ensureConnected(docName) {
       if (creating) mkdirSync(dirname(filePath), { recursive: true })
       writeFileSync(filePath, content, 'utf-8')
       lastSeen.set(filePath, content)
+      ingestAgainLater(docName, conn)
       if (creating) {
         console.log('[new]', docName)
         sendFiletree()
@@ -174,39 +194,72 @@ function ensureConnected(docName) {
     }
   }, 300)
 
+  function start() {
+    if (initialized) return
+    initialized = true
+    // The relay may still hold a document from an earlier session, older
+    // than the file the agent has been editing meanwhile. Disk always wins
+    // on connect: every document edit is written out within a fraction of a
+    // second, so the file is never behind the relay.
+    if (existsSync(filePath)) {
+      try {
+        const disk = readFileSync(filePath, 'utf-8')
+        setText(ydoc, ytext, disk)
+        lastSeen.set(filePath, disk)
+      } catch (e) { console.error('[push]', docName, e.message) }
+    }
+    ytext.observe(() => writeDebounced())
+    // The document may already carry content we have never seen — a peer
+    // that wrote into it before we joined, which is exactly how a file gets
+    // created. Observing is not enough for that, it happened before.
+    writeDebounced()
+    console.log('[open]', docName)
+  }
+
+  if (E2EE) {
+    // This process is the only one holding the documents, so there is nothing
+    // to wait for: the file is the document.
+    openConnections.set(docName, { ydoc, filePath })
+    start()
+    secure.join(docName, ydoc)
+    return
+  }
+
   // Token namespaces the Hocuspocus document: relay sees "<token>/<docName>"
   const provider = new HocuspocusProvider({
     url: `${RELAY_WS}/${TOKEN}/${docName}`,
     name: `${TOKEN}/${docName}`,
     document: ydoc,
     WebSocketPolyfill: WebSocket,
-    onSynced: () => {
-      if (initialized) return
-      initialized = true
-      // The relay may still hold a document from an earlier session, older
-      // than the file the agent has been editing meanwhile. Disk always wins
-      // on connect: every document edit is written out within a fraction of a
-      // second, so the file is never behind the relay.
-      if (existsSync(filePath)) {
-        try {
-          const disk = readFileSync(filePath, 'utf-8')
-          setText(ydoc, ytext, disk)
-          lastSeen.set(filePath, disk)
-        } catch (e) { console.error('[push]', docName, e.message) }
-      }
-      ytext.observe(() => writeDebounced())
-      // The document may already carry content we have never seen — a peer
-      // that wrote into it before we joined, which is exactly how a file gets
-      // created. Observing is not enough for that, it happened before.
-      writeDebounced()
-      console.log('[open]', docName)
-    },
+    onSynced: start,
   })
 
   openConnections.set(docName, { ydoc, provider, filePath })
 }
 
 // ── Control plane: WebSocket to relay ─────────────────────────────────────
+
+let secure = null
+
+function connectSecure() {
+  secure = new SecureSession({
+    relay: RELAY_WS, token: TOKEN, key: KEY, role: 'watcher', WebSocketImpl: WebSocket,
+    onOpen: ensureConnected,
+    onStatus: up => {
+      console.log(up ? '[ctrl] connected' : '[ctrl] reconnecting...')
+      if (up) sendFiletree()
+    },
+    onRefused: status => {
+      // 403 is how a relay without the encrypted endpoint answers. Falling back
+      // to plain text on our own would let any relay switch the encryption off.
+      if (status === 403 || status === 404) {
+        console.error(`[ctrl] ${RELAY_WS} does not support end-to-end encryption: update the relay, or pass --no-e2ee to share without it`)
+        process.exit(1)
+      }
+      console.log(`[ctrl] relay answered HTTP ${status}, retrying...`)
+    },
+  })
+}
 
 let ctrlWs = null
 let pingTimer = null
@@ -257,6 +310,7 @@ function connectControl() {
 }
 
 function sendFiletree() {
+  if (E2EE) return secure?.sendTree(getFileTree(FOLDER))
   if (ctrlWs?.readyState === WebSocket.OPEN) {
     ctrlWs.send(JSON.stringify({ type: 'filetree', tree: getFileTree(FOLDER) }))
   }
@@ -298,7 +352,9 @@ function startWatcher(usePolling = false) {
   .on('change', filePath => {
     const docName = relative(FOLDER, filePath)
     const conn = openConnections.get(docName)
-    if (conn) ingestFromDisk(docName, conn)
+    if (!conn) return
+    ingestFromDisk(docName, conn)
+    ingestAgainLater(docName, conn)
   })
   .on('error', error => {
     console.error('[watch]', error.message)
@@ -315,9 +371,10 @@ function startWatcher(usePolling = false) {
   })
 }
 
-startWatcher()
+if (E2EE) connectSecure()
+else connectControl()
 
-connectControl()
+startWatcher()
 
 // The editor window may open the file before the relay knows this session, in
 // which case nobody would ask us to share it: join its document right away.

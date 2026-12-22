@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- End-to-end encryption, on by default: the relay forwards frames it cannot
+  read, file names included, and stores nothing. The key is in the fragment of
+  the session URL. A relay without support for it is refused; `--no-e2ee`
+  shares unencrypted, as before.
+- Notice an edit made on disk within milliseconds of one of our own writes. It
+  used to stay invisible in the editor until the next change of the file.
+
 - Ctrl-Z in the editor undoes only your own edits. It used to also undo the
   other peers' edits and the loading of the file itself, so pressing it
   enough times emptied the document, and the file on disk with it (served by

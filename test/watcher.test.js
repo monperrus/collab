@@ -34,7 +34,7 @@ async function session() {
   const relay = await startRelay()
   const folder = mkdtempSync(join(tmpdir(), 'collab-test-'))
 
-  const watcher = spawn('node', [WATCHER, folder, `ws://127.0.0.1:${relay.port}`, '--no-window'])
+  const watcher = spawn('node', [WATCHER, folder, `ws://127.0.0.1:${relay.port}`, '--no-window', '--no-e2ee'])
   let output = ''
   watcher.stdout.on('data', d => { output += d })
   watcher.stderr.on('data', d => { output += d })
@@ -158,7 +158,7 @@ test('a file argument shares its folder and opens that file alone', async () => 
   const folder = mkdtempSync(join(tmpdir(), 'collab-test-'))
   writeFileSync(join(folder, 'related work.md'), 'draft\n')
 
-  const watcher = spawn('node', [WATCHER, join(folder, 'related work.md'), `ws://127.0.0.1:${relay.port}`, '--no-window'])
+  const watcher = spawn('node', [WATCHER, join(folder, 'related work.md'), `ws://127.0.0.1:${relay.port}`, '--no-window', '--no-e2ee'])
   let output = ''
   watcher.stdout.on('data', d => { output += d })
   watcher.stderr.on('data', d => { output += d })

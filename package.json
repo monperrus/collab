@@ -12,6 +12,7 @@
     "watcher.js",
     "app-window.js",
     "merge.js",
+    "secure.js",
     "README.md"
   ],
   "engines": {
@@ -38,7 +39,7 @@
   },
   "homepage": "https://github.com/monperrus/collab#readme",
   "scripts": {
-    "check": "node --check watcher.js && node --check app-window.js && node --check merge.js && node --check test/mock-relay.js",
+    "check": "node --check watcher.js && node --check app-window.js && node --check merge.js && node --check secure.js && node --check test/mock-relay.js",
     "test": "npm run check && node --test --test-force-exit \"test/*.test.js\"",
     "prepack": "npm run test",
     "prepublishOnly": "npm run test"
@@ -48,6 +49,7 @@
     "chokidar": "^4.0.3",
     "diff": "^9.0.0",
     "ws": "^8.18.1",
+    "y-protocols": "^1.0.7",
     "yjs": "^13.6.27"
   },
   "devDependencies": {
