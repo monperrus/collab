@@ -75,6 +75,11 @@ The window is titled `collab: <shared folder or file>`, so several sessions stay
 distinguishable in alt-tab and in the taskbar. Titling needs `wmctrl` or
 `xdotool` on X11; without them the window keeps the generic page title.
 
+Its icon comes from a desktop entry, `gakoy-collab.desktop`, that the command
+writes under `~/.local/share/` with the icon itself. A desktop that reads the
+entries only when it starts shows the icon from the next login on; for labwc,
+`labwc --reconfigure` is enough.
+
 The window is rendered by an installed browser in application mode (Chromium,
 Chrome, Brave, Vivaldi, Edge or GNOME Web), using a dedicated profile under
 `~/.cache/gakoy-collab/` so it keeps its size and position and stays out of your

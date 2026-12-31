@@ -11,6 +11,7 @@
   "files": [
     "watcher.js",
     "app-window.js",
+    "icon.svg",
     "merge.js",
     "secure.js",
     "README.md"

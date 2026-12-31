@@ -12,9 +12,10 @@
 // runs so the window comes back where it was left.
 
 import { execFileSync, spawn } from 'child_process'
-import { existsSync, mkdirSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { homedir, tmpdir } from 'os'
-import { delimiter, join } from 'path'
+import { basename, delimiter, dirname, join } from 'path'
+import { fileURLToPath } from 'url'
 
 // Chromium-based browsers first: `--app` gives the closest thing to a native
 // application window. Ordered by how likely the user considers them their
@@ -78,6 +79,59 @@ function commandFor(url) {
   }
 
   return null
+}
+
+// ── Window icon ────────────────────────────────────────────────────────────
+
+// A Wayland compositor takes the icon of a window from the desktop entry that
+// matches its app id. Without an entry of our own, some guess: labwc settles
+// for the first entry sharing a prefix with the app id, and shows the icon of
+// Google Chrome.
+//
+// The app id depends on the browser version: recent Chromium honours `--class`,
+// which the name of our entry matches; older ones ignore it on Wayland and
+// derive the app id from the URL, which StartupWMClass matches.
+
+const ICON = fileURLToPath(new URL('./icon.svg', import.meta.url))
+
+// The app id Chromium gives to an `--app=` window when it ignores `--class`:
+// <browser>-<host>_<path>-<profile>, with the slashes of the path replaced.
+export function waylandAppId(bin, url) {
+  const name = basename(bin)
+  const browser = name.startsWith('brave') ? 'brave'
+    : name.startsWith('vivaldi') ? 'vivaldi'
+    : name.startsWith('microsoft-edge') ? 'msedge'
+    : 'chrome'
+  const { hostname, pathname } = new URL(url)
+  return `${browser}-${hostname}_${pathname.replaceAll('/', '_')}-Default`
+}
+
+function writeIfChanged(path, content) {
+  if (existsSync(path) && readFileSync(path, 'utf-8') === content) return
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, content)
+}
+
+// Best effort: without the entry only the icon is wrong. The icon is copied
+// because the package may live in a cache that npx empties.
+export function installDesktopEntry(bin, url,
+  dataHome = process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share')) {
+  try {
+    const icon = join(dataHome, 'icons', 'hicolor', 'scalable', 'apps', `${WM_CLASS}.svg`)
+    writeIfChanged(icon, readFileSync(ICON, 'utf-8'))
+    writeIfChanged(join(dataHome, 'applications', `${WM_CLASS}.desktop`), [
+      '[Desktop Entry]',
+      'Type=Application',
+      'Name=Collab',
+      'Comment=Collaborative editor',
+      `Exec=${WM_CLASS}`,
+      `Icon=${icon}`,
+      `StartupWMClass=${waylandAppId(bin, url)}`,
+      // It names the window; a launcher would lack the folder to share.
+      'NoDisplay=true',
+      '',
+    ].join('\n'))
+  } catch {}
 }
 
 // ── Window title ───────────────────────────────────────────────────────────
@@ -172,6 +226,8 @@ export function openAppWindow(url, title) {
 
   const command = commandFor(url)
   if (!command) return false
+
+  if (command[1].some(arg => arg.startsWith('--app='))) installDesktopEntry(command[0], url)
 
   const before = new Set((listWindows() || []).map(window => window.id))
 

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Give the editor window its own icon in alt-tab and in the taskbar on Wayland.
+  It showed the icon of Google Chrome, or none: the command now installs a
+  desktop entry matching the window.
 - End-to-end encryption, on by default: the relay forwards frames it cannot
   read, file names included, and stores nothing. The key is in the fragment of
   the session URL. A relay without support for it is refused; `--no-e2ee`
